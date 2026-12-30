@@ -31,6 +31,7 @@ import { getApiHeaders } from "../../providers/authProvider";
 import type { Product } from "../../types/product";
 import type { WastageRecord } from "../../types/wastage";
 import { WASTAGE_REASONS } from "../../types/wastage";
+import { PageTotalBar } from "../../components/PageTotalBar";
 
 function getTodayIso(): string {
   const d = new Date();
@@ -86,23 +87,32 @@ function reasonToFormFields(reason: string): { reason: string; otherReason: stri
 function parseWastageListEnvelope(json: unknown): {
   rows: Record<string, unknown>[];
   total: number;
+  totalAmount: number;
 } {
   if (Array.isArray(json)) {
-    return { rows: json as Record<string, unknown>[], total: json.length };
+    return {
+      rows: json as Record<string, unknown>[],
+      total: json.length,
+      totalAmount: 0,
+    };
   }
   if (!json || typeof json !== "object") {
-    return { rows: [], total: 0 };
+    return { rows: [], total: 0, totalAmount: 0 };
   }
   const o = json as Record<string, unknown>;
   const nested = o.data ?? o.items ?? o.results;
   const rows = Array.isArray(nested) ? (nested as Record<string, unknown>[]) : [];
   let total = rows.length;
+  let totalAmount = 0;
   const p = o.pagination;
   if (p && typeof p === "object" && p !== null) {
-    const t = Number((p as Record<string, unknown>).total);
+    const envelope = p as Record<string, unknown>;
+    const t = Number(envelope.total);
     if (!Number.isNaN(t)) total = Math.trunc(Math.max(t, 0));
+    const amount = Number(envelope.totalAmount);
+    if (Number.isFinite(amount)) totalAmount = amount;
   }
-  return { rows, total };
+  return { rows, total, totalAmount };
 }
 
 export const WastagePage = () => {
@@ -117,6 +127,7 @@ export const WastagePage = () => {
 
   const [rows, setRows] = useState<WastageRecord[]>([]);
   const [rowCount, setRowCount] = useState(0);
+  const [totalAmount, setTotalAmount] = useState(0);
   const [listLoading, setListLoading] = useState(false);
   const [listError, setListError] = useState(false);
   const [paginationModel, setPaginationModel] = useState<GridPaginationModel>({
@@ -135,6 +146,7 @@ export const WastagePage = () => {
       if (rangeStart > rangeEnd || isDateRangeOverMaxDays(rangeStart, rangeEnd)) {
         setRows([]);
         setRowCount(0);
+        setTotalAmount(0);
         return;
       }
       const limit = Math.max(1, pageSize);
@@ -154,17 +166,19 @@ export const WastagePage = () => {
         });
         if (!res.ok) throw new Error("non-ok");
         const json = await res.json();
-        const { rows: raw, total } = parseWastageListEnvelope(json);
+        const { rows: raw, total, totalAmount: rangeTotal } = parseWastageListEnvelope(json);
         const mapped = raw.map((r) => ({
           ...(r as WastageRecord),
           id: String(r._id ?? r.id ?? ""),
         }));
         setRows(mapped);
         setRowCount(total);
+        setTotalAmount(rangeTotal);
       } catch {
         setListError(true);
         setRows([]);
         setRowCount(0);
+        setTotalAmount(0);
       } finally {
         setListLoading(false);
       }
@@ -874,6 +888,7 @@ export const WastagePage = () => {
           />
         </Box>
       )}
+      <PageTotalBar amount={totalAmount} loading={listLoading} />
 
       <Dialog open={dialogOpen} onClose={(_e, reason) => { if (reason !== "backdropClick") handleClose(); }} fullWidth maxWidth="sm">
         <DialogTitle>{editingId ? "Edit Wastage" : "Add Wastage"}</DialogTitle>

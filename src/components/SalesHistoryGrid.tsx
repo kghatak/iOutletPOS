@@ -275,6 +275,7 @@ type SalesHistoryGridProps = {
   };
   /** Extra controls shown before Export (e.g. Item summary link). */
   toolbarExtra?: ReactNode;
+  emptyMessage?: string;
 };
 
 export function SalesHistoryGrid({
@@ -285,6 +286,7 @@ export function SalesHistoryGrid({
   listTitle = "Sales",
   serverPagination,
   toolbarExtra,
+  emptyMessage,
 }: SalesHistoryGridProps) {
   const queryClient = useQueryClient();
   const notification = useNotification();
@@ -634,7 +636,8 @@ export function SalesHistoryGrid({
 
       {gridRows.length === 0 ? (
         <Typography color="text.secondary" sx={{ py: 3 }}>
-          {dueCollectionMode ? "No outstanding due sales." : "No recorded sales yet."}
+          {emptyMessage ??
+            (dueCollectionMode ? "No outstanding due sales." : "No recorded sales yet.")}
         </Typography>
       ) : (
         <Box sx={{ width: "100%", overflowX: "auto" }}>

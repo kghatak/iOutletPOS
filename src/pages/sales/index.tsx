@@ -10,15 +10,30 @@ import TextField from "@mui/material/TextField";
 import ToggleButton from "@mui/material/ToggleButton";
 import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import type { GridPaginationModel } from "@mui/x-data-grid";
-import { useList } from "@refinedev/core";
+import { useList, useNotification } from "@refinedev/core";
 import type { SaleRecord } from "../../types/sale";
 import { isSalePaymentDue, saleRecordsToGridRows } from "../../types/sale";
 import { SalesHistoryGrid } from "../../components/SalesHistoryGrid";
+import {
+  DateRangeFilter,
+  isDateRangeBlocked,
+} from "../../components/DateRangeFilter";
+import { PageTotalBar } from "../../components/PageTotalBar";
+import {
+  MAX_DATE_RANGE_DAYS,
+  getTodayIso,
+} from "../../utils/dateRange";
 
 export const SalesPage = () => {
+  const notification = useNotification();
+  const today = getTodayIso();
   const [salesView, setSalesView] = useState<"all" | "due">("all");
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
+  const [startDate, setStartDate] = useState(today);
+  const [endDate, setEndDate] = useState(today);
+  const [appliedStart, setAppliedStart] = useState(today);
+  const [appliedEnd, setAppliedEnd] = useState(today);
   const [paginationModel, setPaginationModel] = useState<GridPaginationModel>({
     page: 0,
     pageSize: 10,
@@ -33,14 +48,33 @@ export const SalesPage = () => {
 
   useEffect(() => {
     setPaginationModel((m) => ({ ...m, page: 0 }));
-  }, [salesView, search]);
+  }, [salesView, search, appliedStart, appliedEnd]);
+
+  const handleApplyDateRange = () => {
+    if (isDateRangeBlocked(startDate, endDate)) {
+      notification.open?.({
+        type: "error",
+        message: startDate > endDate ? "Invalid date range" : "Date range too long",
+        description:
+          startDate > endDate
+            ? "From date must be on or before To date."
+            : `Select at most ${MAX_DATE_RANGE_DAYS} days.`,
+      });
+      return;
+    }
+    setAppliedStart(startDate);
+    setAppliedEnd(endDate);
+  };
 
   const salesListMeta = useMemo(() => {
-    const meta: Record<string, unknown> = {};
+    const meta: Record<string, unknown> = {
+      startDate: appliedStart,
+      endDate: appliedEnd,
+    };
     if (salesView === "due") meta.salesDueOnly = true;
     if (search) meta.salesSearch = search;
-    return Object.keys(meta).length > 0 ? meta : undefined;
-  }, [salesView, search]);
+    return meta;
+  }, [salesView, search, appliedStart, appliedEnd]);
 
   const salesListQuery = useList<SaleRecord>({
     resource: "sales",
@@ -49,7 +83,7 @@ export const SalesPage = () => {
       currentPage: paginationModel.page + 1,
       pageSize: paginationModel.pageSize,
     },
-    ...(salesListMeta ? { meta: salesListMeta } : {}),
+    meta: salesListMeta,
     errorNotification: false,
     queryOptions: {
       staleTime: 30 * 1000,
@@ -59,6 +93,7 @@ export const SalesPage = () => {
   });
 
   const totalFromApi = Number(salesListQuery.result?.total ?? 0) || 0;
+  const totalAmount = Number(salesListQuery.query.data?.totalAmount ?? 0) || 0;
 
   const serverRows = useMemo(
     () =>
@@ -109,6 +144,14 @@ export const SalesPage = () => {
             },
           }}
         />
+        <DateRangeFilter
+          startDate={startDate}
+          endDate={endDate}
+          onStartDateChange={setStartDate}
+          onEndDateChange={setEndDate}
+          onApply={handleApplyDateRange}
+          loading={salesListQuery.query.isFetching}
+        />
       </Stack>
 
       <SalesHistoryGrid
@@ -117,6 +160,11 @@ export const SalesPage = () => {
         error={salesListQuery.query.isError}
         dueCollectionMode={salesView === "due"}
         listTitle={salesView === "due" ? "Outstanding due" : "Sales"}
+        emptyMessage={
+          salesView === "due"
+            ? "No outstanding due sales for this date range."
+            : "No sales for this date range."
+        }
         toolbarExtra={(
           <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
             <Button
@@ -144,6 +192,10 @@ export const SalesPage = () => {
           paginationModel,
           onPaginationModelChange: setPaginationModel,
         }}
+      />
+      <PageTotalBar
+        amount={totalAmount}
+        loading={salesListQuery.query.isFetching}
       />
     </>
   );

@@ -22,6 +22,9 @@ import { useNavigate, useSearchParams } from "react-router";
 import { useOutlet } from "../../context/outlet-context";
 import { API_BASE_URL } from "../../config";
 import { getApiHeaders } from "../../providers/authProvider";
+import { DateRangeFilter, isDateRangeBlocked } from "../../components/DateRangeFilter";
+import { PageTotalBar } from "../../components/PageTotalBar";
+import { MAX_DATE_RANGE_DAYS, getTodayIso } from "../../utils/dateRange";
 import type {
   ExpenseCategoryValue,
   ExpenseDateSummary,
@@ -62,6 +65,12 @@ export const ExpensePage = () => {
   const notification = useNotification();
   const { outletId } = useOutlet();
 
+  const today = getTodayIso();
+  const appliedStart = searchParams.get("startDate") || today;
+  const appliedEnd = searchParams.get("endDate") || today;
+  const [startDate, setStartDate] = useState(appliedStart);
+  const [endDate, setEndDate] = useState(appliedEnd);
+
   const paginationModel = useMemo(
     () => parseExpenseListPagination(searchParams),
     [searchParams],
@@ -84,6 +93,30 @@ export const ExpensePage = () => {
     [setSearchParams],
   );
 
+  const handleApplyDateRange = useCallback(() => {
+    if (isDateRangeBlocked(startDate, endDate)) {
+      notification.open?.({
+        type: "error",
+        message: startDate > endDate ? "Invalid date range" : "Date range too long",
+        description:
+          startDate > endDate
+            ? "From date must be on or before To date."
+            : `Select at most ${MAX_DATE_RANGE_DAYS} days.`,
+      });
+      return;
+    }
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.set("startDate", startDate);
+        next.set("endDate", endDate);
+        next.delete("page");
+        return next;
+      },
+      { replace: true },
+    );
+  }, [startDate, endDate, notification, setSearchParams]);
+
   const expensesListSearch = searchParams.toString();
 
   const listQuery = useList<ExpenseDateSummary>({
@@ -93,7 +126,7 @@ export const ExpensePage = () => {
       currentPage: paginationModel.page + 1,
       pageSize: paginationModel.pageSize,
     },
-    meta: { summaryByDate: true },
+    meta: { summaryByDate: true, startDate: appliedStart, endDate: appliedEnd },
     errorNotification: false,
     queryOptions: {
       staleTime: 30 * 1000,
@@ -102,6 +135,7 @@ export const ExpensePage = () => {
   });
 
   const totalFromApi = Number(listQuery.result?.total ?? 0) || 0;
+  const totalAmount = Number(listQuery.query.data?.totalAmount ?? 0) || 0;
 
   const dateWiseRows = useMemo(
     () => mapSummariesToDateWiseRows(listQuery.result?.data),
@@ -304,13 +338,23 @@ export const ExpensePage = () => {
       <Typography variant="h5" component="h1">
         Expenses
       </Typography>
-      <Button
-        variant="contained"
-        startIcon={<AddIcon />}
-        onClick={() => setDialogOpen(true)}
-      >
-        Add Expense
-      </Button>
+      <Stack direction="row" alignItems="center" gap={1.5} flexWrap="wrap">
+        <DateRangeFilter
+          startDate={startDate}
+          endDate={endDate}
+          onStartDateChange={setStartDate}
+          onEndDateChange={setEndDate}
+          onApply={handleApplyDateRange}
+          loading={listQuery.query.isFetching}
+        />
+        <Button
+          variant="contained"
+          startIcon={<AddIcon />}
+          onClick={() => setDialogOpen(true)}
+        >
+          Add Expense
+        </Button>
+      </Stack>
     </Stack>
   );
 
@@ -342,7 +386,7 @@ export const ExpensePage = () => {
 
       {dateWiseRows.length === 0 ? (
         <Typography color="text.secondary" sx={{ py: 3 }}>
-          No expenses recorded yet.
+          No expenses for this date range.
         </Typography>
       ) : (
         <DataGrid
@@ -362,6 +406,10 @@ export const ExpensePage = () => {
           autoHeight
         />
       )}
+      <PageTotalBar
+        amount={totalAmount}
+        loading={listQuery.query.isFetching}
+      />
 
       <Dialog
         open={dialogOpen}

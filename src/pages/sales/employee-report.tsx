@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
 import Alert from "@mui/material/Alert";
-import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Paper from "@mui/material/Paper";
 import Stack from "@mui/material/Stack";
@@ -21,10 +20,12 @@ import type { SaleRecord } from "../../types/sale";
 import {
   getSaleAmountNumber,
   getSaleBillerName,
+  getSaleDiscountAmountRupees,
   getSaleOrderDiscount,
   getSalePaymentMode,
   getSalePayments,
   getSaleRecordLocalDateKey,
+  getSaleSubtotal,
 } from "../../types/sale";
 import { isSplitPaymentMode, type SalePaymentSplit } from "../../types/payment";
 
@@ -32,40 +33,22 @@ const SALES_LIST_CAP = 500;
 const MAX_RANGE_DAYS = 7;
 const MAX_GAP_DAYS = MAX_RANGE_DAYS - 1;
 
-type PaymentBucket =
-  | "notPaid"
-  | "cash"
-  | "card"
-  | "duePayment"
-  | "other"
-  | "wallet"
-  | "upi"
-  | "onlinePaid"
-  | "onlineCod";
+type PaymentBucket = "cash" | "card" | "duePayment" | "upi" | "other";
 
 const PAYMENT_ROWS: { id: PaymentBucket; label: string }[] = [
-  { id: "notPaid", label: "Not Paid" },
   { id: "cash", label: "Cash" },
   { id: "card", label: "Card" },
-  { id: "duePayment", label: "Due Payment" },
-  { id: "other", label: "Other" },
-  { id: "wallet", label: "Wallet" },
   { id: "upi", label: "UPI" },
-  { id: "onlinePaid", label: "Online Paid" },
-  { id: "onlineCod", label: "Online COD" },
+  { id: "duePayment", label: "Due Payment" },
 ];
 
 function emptyPaymentMap(): Record<PaymentBucket, number> {
   return {
-    notPaid: 0,
     cash: 0,
     card: 0,
     duePayment: 0,
-    other: 0,
-    wallet: 0,
     upi: 0,
-    onlinePaid: 0,
-    onlineCod: 0,
+    other: 0,
   };
 }
 
@@ -130,14 +113,10 @@ function formatReportTitleRange(start: string, end: string): string {
 
 function paymentBucket(mode: string | undefined): PaymentBucket {
   const m = (mode ?? "").trim().toLowerCase();
-  if (!m) return "notPaid";
   if (m === "cash") return "cash";
   if (m === "card") return "card";
   if (m === "due" || m.includes("due")) return "duePayment";
   if (m === "upi") return "upi";
-  if (m.includes("wallet")) return "wallet";
-  if (m.includes("online") && m.includes("cod")) return "onlineCod";
-  if (m.includes("online")) return "onlinePaid";
   return "other";
 }
 
@@ -157,40 +136,34 @@ function addSaleAmountToPaymentBuckets(
 }
 
 function saleOrderDiscountAmount(record: SaleRecord): number {
-  const d = getSaleOrderDiscount(record);
-  if (d == null) return 0;
-  if (typeof d === "number") return d > 0 ? d : 0;
-  const a = d.amount;
-  return typeof a === "number" && Number.isFinite(a) && a > 0 ? a : 0;
-}
-
-function isSaleCancelled(record: SaleRecord): boolean {
-  const o = record as Record<string, unknown>;
-  if (o.cancelled === true || o.isCancelled === true || o.Canceled === true) return true;
-  const st = String(o.status ?? o.Status ?? "").trim().toLowerCase();
-  return st === "cancelled" || st === "canceled" || st === "void" || st === "refunded";
-}
-
-function hasTruthyFlag(record: SaleRecord, ...keys: string[]): boolean {
-  const o = record as Record<string, unknown>;
-  for (const k of keys) {
-    const v = o[k];
-    if (v === true || v === 1) return true;
-    const s = String(v ?? "").trim().toLowerCase();
-    if (s === "true" || s === "yes" || s === "1") return true;
+  const fromDiscount = getSaleDiscountAmountRupees(getSaleOrderDiscount(record));
+  if (fromDiscount > 0) return fromDiscount;
+  const subtotal = getSaleSubtotal(record);
+  const total = getSaleAmountNumber(record);
+  if (
+    typeof subtotal === "number" &&
+    Number.isFinite(subtotal) &&
+    Number.isFinite(total) &&
+    subtotal - total > 0.009
+  ) {
+    return Math.round((subtotal - total) * 100) / 100;
   }
-  return false;
+  return 0;
+}
+
+function formatInr(amount: number): string {
+  return amount.toLocaleString("en-IN", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
 }
 
 type BillerBlock = {
   name: string;
   ordersPunched: number;
-  ordersSuccess: number;
-  ordersCancelled: number;
   ordersDiscounted: number;
-  ordersModified: number;
-  ordersReprinted: number;
   payments: Record<PaymentBucket, number>;
+  discountAmount: number;
   subTotal: number;
 };
 
@@ -207,27 +180,21 @@ function aggregateByBiller(records: SaleRecord[]): BillerBlock[] {
       block = {
         name,
         ordersPunched: 0,
-        ordersSuccess: 0,
-        ordersCancelled: 0,
         ordersDiscounted: 0,
-        ordersModified: 0,
-        ordersReprinted: 0,
         payments: emptyPaymentMap(),
+        discountAmount: 0,
         subTotal: 0,
       };
       map.set(name, block);
     }
 
     block.ordersPunched += 1;
-    if (isSaleCancelled(r)) {
-      block.ordersCancelled += 1;
-      continue;
-    }
-    block.ordersSuccess += 1;
     block.subTotal += amt;
-    if (saleOrderDiscountAmount(r) > 0) block.ordersDiscounted += 1;
-    if (hasTruthyFlag(r, "modified", "Modified", "isModified")) block.ordersModified += 1;
-    if (hasTruthyFlag(r, "reprinted", "Reprinted", "isReprint", "wasReprinted")) block.ordersReprinted += 1;
+    const discountAmt = saleOrderDiscountAmount(r);
+    if (discountAmt > 0) {
+      block.ordersDiscounted += 1;
+      block.discountAmount += discountAmt;
+    }
     addSaleAmountToPaymentBuckets(block.payments, mode, amt, splitPayments);
   }
 
@@ -256,6 +223,10 @@ export function SalesEmployeeReportPage() {
   const listQuery = useList<SaleRecord>({
     resource: "sales",
     pagination: { mode: "off" },
+    meta: {
+      startDate: appliedRange.start,
+      endDate: appliedRange.end,
+    },
     errorNotification: false,
     queryOptions: {
       staleTime: 60 * 1000,
@@ -283,6 +254,10 @@ export function SalesEmployeeReportPage() {
   const billerBlocks = useMemo(() => aggregateByBiller(salesInRange), [salesInRange]);
   const grandTotal = useMemo(
     () => billerBlocks.reduce((s, b) => s + b.subTotal, 0),
+    [billerBlocks],
+  );
+  const grandDiscount = useMemo(
+    () => billerBlocks.reduce((s, b) => s + b.discountAmount, 0),
     [billerBlocks],
   );
 
@@ -371,7 +346,13 @@ export function SalesEmployeeReportPage() {
     !isYyyyMmDd(normalizedDraft.end) ||
     (normalizedDraft.start === appliedRange.start && normalizedDraft.end === appliedRange.end);
 
-  const rowSpan = PAYMENT_ROWS.length;
+  const paymentRows = useMemo(() => {
+    const hasOther = billerBlocks.some((b) => b.payments.other > 0);
+    return hasOther
+      ? [...PAYMENT_ROWS, { id: "other" as const, label: "Other" }]
+      : PAYMENT_ROWS;
+  }, [billerBlocks]);
+  const rowSpan = paymentRows.length;
 
   return (
     <Stack spacing={2}>
@@ -501,7 +482,7 @@ export function SalesEmployeeReportPage() {
             </TableHead>
             <TableBody>
               {billerBlocks.map((biller) =>
-                PAYMENT_ROWS.map((row, idx) => (
+                paymentRows.map((row, idx) => (
                   <TableRow key={`${biller.name}-${row.id}`}>
                     {idx === 0 ? (
                       <TableCell rowSpan={rowSpan} valign="top" sx={{ bgcolor: "#fafafa", borderRight: 1, borderColor: "divider" }}>
@@ -513,41 +494,25 @@ export function SalesEmployeeReportPage() {
                             Orders Punched: <strong>{biller.ordersPunched}</strong>
                           </Typography>
                           <Typography variant="body2">
-                            Orders Success: <strong>{biller.ordersSuccess}</strong>
-                          </Typography>
-                          <Typography variant="body2">
-                            Orders Cancelled: <strong>{biller.ordersCancelled}</strong>
-                          </Typography>
-                          <Typography variant="body2">
                             Orders Discounted: <strong>{biller.ordersDiscounted}</strong>
-                          </Typography>
-                          <Typography variant="body2">
-                            Orders Modified: <strong>{biller.ordersModified}</strong>
-                          </Typography>
-                          <Typography variant="body2">
-                            Orders Reprinted: <strong>{biller.ordersReprinted}</strong>
                           </Typography>
                         </Paper>
                       </TableCell>
                     ) : null}
                     <TableCell>{row.label}</TableCell>
                     <TableCell align="right">
-                      {biller.payments[row.id].toLocaleString("en-IN", {
-                        minimumFractionDigits: 2,
-                        maximumFractionDigits: 2,
-                      })}
+                      {formatInr(biller.payments[row.id])}
                     </TableCell>
                   </TableRow>
                 )),
               )}
+              <TableRow sx={{ fontWeight: 700, bgcolor: "grey.50" }}>
+                <TableCell colSpan={2}>Discount</TableCell>
+                <TableCell align="right">{formatInr(grandDiscount)}</TableCell>
+              </TableRow>
               <TableRow sx={{ fontWeight: 700, bgcolor: "grey.100" }}>
                 <TableCell colSpan={2}>Sub Total</TableCell>
-                <TableCell align="right">
-                  {grandTotal.toLocaleString("en-IN", {
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2,
-                  })}
-                </TableCell>
+                <TableCell align="right">{formatInr(grandTotal)}</TableCell>
               </TableRow>
             </TableBody>
           </Table>
