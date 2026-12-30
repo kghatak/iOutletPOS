@@ -27,21 +27,34 @@ function normalizeListResponse<T>(json: unknown): T[] {
   return [];
 }
 
-function parseListEnvelope<T>(json: unknown): { rows: T[]; total: number } {
+function parseListEnvelope<T>(json: unknown): {
+  rows: T[];
+  total: number;
+  totalAmount: number;
+} {
   const rows = normalizeListResponse<T>(json);
   let total = rows.length;
-  if (!json || typeof json !== "object") return { rows, total };
-  const p = (json as Record<string, unknown>).pagination;
+  let totalAmount = 0;
+  if (!json || typeof json !== "object") return { rows, total, totalAmount };
+  const root = json as Record<string, unknown>;
+  const p = root.pagination;
   if (p && typeof p === "object" && p !== null) {
-    const t = Number((p as Record<string, unknown>).total);
+    const envelope = p as Record<string, unknown>;
+    const t = Number(envelope.total);
     if (!Number.isNaN(t)) total = Math.trunc(Math.max(t, 0));
+    const amount = Number(envelope.totalAmount);
+    if (Number.isFinite(amount)) totalAmount = amount;
+  } else {
+    const amount = Number(root.totalAmount);
+    if (Number.isFinite(amount)) totalAmount = amount;
   }
-  return { rows, total };
+  return { rows, total, totalAmount };
 }
 
 function parseSalesListEnvelope(json: unknown): {
   rows: SaleRecord[];
   total: number;
+  totalAmount: number;
 } {
   return parseListEnvelope<SaleRecord>(json);
 }
@@ -131,7 +144,12 @@ export const dataProvider: DataProvider = {
       const qs = new URLSearchParams();
       const p = params.pagination;
       const meta = params.meta as
-        | { salesDueOnly?: boolean; salesSearch?: string }
+        | {
+            salesDueOnly?: boolean;
+            salesSearch?: string;
+            startDate?: string;
+            endDate?: string;
+          }
         | undefined;
 
       if (!p || p.mode === "off") {
@@ -147,6 +165,10 @@ export const dataProvider: DataProvider = {
       if (meta?.salesDueOnly) qs.set("paymentMode", "Due");
       const searchTrim = meta?.salesSearch?.trim();
       if (searchTrim) qs.set("search", searchTrim);
+      const startDate = meta?.startDate?.trim();
+      const endDate = meta?.endDate?.trim();
+      if (startDate) qs.set("startDate", startDate);
+      if (endDate) qs.set("endDate", endDate);
 
       const url =
         qs.size > 0
@@ -159,22 +181,32 @@ export const dataProvider: DataProvider = {
         throw createHttpError(response.status, "Could not load sales");
       }
       const json = await response.json();
-      const { rows: data, total } = parseSalesListEnvelope(json);
+      const { rows: data, total, totalAmount } = parseSalesListEnvelope(json);
       return {
         data: data as unknown as TData[],
         total,
+        totalAmount,
       };
     }
     if (resource === "expenses") {
       const qs = new URLSearchParams();
       const outletId = getOutletId();
       const meta = params.meta as
-        | { summaryByDate?: boolean; expenseDate?: string }
+        | {
+            summaryByDate?: boolean;
+            expenseDate?: string;
+            startDate?: string;
+            endDate?: string;
+          }
         | undefined;
 
       if (outletId) qs.set("outletId", outletId);
       if (meta?.summaryByDate) qs.set("groupBy", "date");
       if (meta?.expenseDate) qs.set("date", meta.expenseDate);
+      const startDate = meta?.startDate?.trim();
+      const endDate = meta?.endDate?.trim();
+      if (startDate) qs.set("startDate", startDate);
+      if (endDate) qs.set("endDate", endDate);
 
       const p = params.pagination;
       if (!p || p.mode === "off") {
@@ -195,10 +227,11 @@ export const dataProvider: DataProvider = {
         throw createHttpError(response.status, "Could not load expenses");
       }
       const json = await response.json();
-      const { rows: data, total } = parseListEnvelope<ExpenseRecord>(json);
+      const { rows: data, total, totalAmount } = parseListEnvelope<ExpenseRecord>(json);
       return {
         data: data as unknown as TData[],
         total,
+        totalAmount,
       };
     }
     return base.getList(params);
