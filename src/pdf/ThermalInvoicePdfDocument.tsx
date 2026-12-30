@@ -42,6 +42,7 @@ function getHSNCode(item: InvoiceItem): string {
     ghee: "04059020",
     sweet_box: "04021010",
     namkeen: "1906890",
+    bhaji: "1704990",
   };
   if (item.icon && iconHsnMap[item.icon]) return iconHsnMap[item.icon];
   return "--";
