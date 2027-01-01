@@ -112,7 +112,7 @@ export function resolveCustomerGstin(
 export function getHSNCode(itemName: string): string {
   const name = itemName.toLowerCase();
   if (name.includes("namkeen") || name.includes("bhujiya")) return "19041090";
-  if (name.includes("rasmalai") || name.includes("sweet")) return "17049090";
+  if (name.includes("rasmalai") || name.includes("sweet") || name.includes("bhaji")) return "17049090";
   if (name.includes("milk")) return "0401";
   if (name.includes("ghee")) return "04059020";
   return "19041090";
